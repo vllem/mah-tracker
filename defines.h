@@ -119,6 +119,7 @@ struct cursor {
     // TODO: add 3SID, etc. support, thus requiring this
     // variable to be an int, not a bool.
     bool n_sids;
+    bool update_y_scroll;
 };
 
 
@@ -167,6 +168,7 @@ struct song {
 // a macro for getting the channel count of a song struct
 #define SONG_CH_COUNT(song) (song->n_sids ? 6 : 3)
 
+extern void pat_shortcut_menu(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_chunks);
 extern void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_chunks, bool *enable);
 extern void render_orders(song *song, cursor *cur_cursor, bool *enable);
 extern void render_instr(song *song, cursor *cur_cursor, bool *enable);
@@ -188,6 +190,7 @@ struct window_bool {
     bool decimal_rows;
     bool effects_list;
     bool use_flats;
+    bool wrap_to_next_pat;
 };
 
 extern window_bool visible_windows;

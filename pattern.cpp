@@ -167,7 +167,6 @@ void paste_pat(song *song, cursor *cur_cursor, bool overlap) {
         cur_cursor->row++;
         if (cur_cursor->row >= song->row_length) cur_cursor->row = song->row_length-1;
     }
-    ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);   
 }
 
 void clear_pat_selection(song *song, cursor *cur_cursor) {
@@ -464,6 +463,7 @@ void do_pat_keyboard(song *song, cursor *cur_cursor, std::vector<undo_chunk> *un
             // paste (ctrl+v)
             paste_pat(song, cur_cursor, shift_pressed);
             register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+            ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);
         } else if (ImGui::IsKeyPressed(ImGuiKey_X) && cur_cursor->already_dragged) {
             // cut (ctrl+x)
             copy_pat(song, cur_cursor);
@@ -533,6 +533,9 @@ void do_pat_keyboard(song *song, cursor *cur_cursor, std::vector<undo_chunk> *un
         cur_cursor->latch = 0;
         cur_cursor->already_dragged = false;
         cur_cursor->dragging = false;
+        if ((cur_cursor->row+1) >= song->row_length && visible_windows.wrap_to_next_pat) {
+            cur_cursor->order = (cur_cursor->order+1)%song->order_len;
+        }
         cur_cursor->row = (cur_cursor->row+1)%song->row_length;
         ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);
     }
@@ -543,7 +546,15 @@ void do_pat_keyboard(song *song, cursor *cur_cursor, std::vector<undo_chunk> *un
         cur_cursor->already_dragged = false;
         cur_cursor->dragging = false;
         cur_cursor->row--;
-        if (cur_cursor->row < 0) cur_cursor->row = song->row_length-1;
+        if (cur_cursor->row < 0) {
+            cur_cursor->row = song->row_length-1;
+            if (visible_windows.wrap_to_next_pat) {
+                cur_cursor->order--;
+                if (cur_cursor->order < 0) {
+                    cur_cursor->order = song->order_len;
+                }
+            }
+        }
         ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);
     }
 
@@ -776,6 +787,139 @@ const effect_info all_effect_info[16] = {
     {true,  false, "Set speed"}, // Fxx
 };
 
+std::string KeyChordToString(ImGuiKeyChord chord) {
+    if (chord == ImGuiKey_None) {
+        return "";
+    }
+
+    std::string result;
+#if defined(__APPLE__)
+    if (chord & ImGuiMod_Ctrl)  result += "Cmd+";
+#else
+    if (chord & ImGuiMod_Ctrl)  result += "Ctrl+";
+#endif
+    if (chord & ImGuiMod_Shift) result += "Shift+";
+    if (chord & ImGuiMod_Alt)   result += "Alt+";
+    if (chord & ImGuiMod_Super) result += "Super+";
+
+    ImGuiKey key = static_cast<ImGuiKey>(chord & ~ImGuiMod_Mask_);
+    if (key != ImGuiKey_None) {
+        result += ImGui::GetKeyName(key);
+    } else {
+        result.pop_back(); // remove the trailing "+" character at the end
+    }
+
+    return result;
+}
+
+void pat_shortcut_menu(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_chunks) {
+    // init the current undo struct
+    undo_chunk cur_undo;
+    bool pats_changed = false;
+    cur_undo.order_old = cur_cursor->order;
+    cur_undo.row_old = cur_cursor->row;
+    cur_undo.ch_old = cur_cursor->ch;
+    cur_undo.selection_old = cur_cursor->selection;
+    for (int ch = 0; ch < UNDO_CHANNELS; ch++) {
+        int cur_pat = song->order_table[ch][cur_cursor->order];
+        memcpy(&cur_undo.ch_rows_old[ch], &song->pattern[ch][cur_pat], sizeof(pattern_data));
+        cur_undo.changed_patterns[ch] = cur_pat;
+    }
+
+    if (ImGui::MenuItem("cut", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_X).c_str())) {
+        if (cur_cursor->already_dragged) {
+            copy_pat(song, cur_cursor);
+            clear_pat_selection(song, cur_cursor);
+            register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+        }
+    }
+    if (ImGui::MenuItem("copy", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_C).c_str())) {
+        copy_pat(song, cur_cursor);
+    }
+    if (ImGui::MenuItem("paste", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_V).c_str())) {
+        paste_pat(song, cur_cursor, false);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+        cur_cursor->update_y_scroll = true;
+    }
+    if (ImGui::MenuItem("paste mix", KeyChordToString(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_V).c_str())) {
+        paste_pat(song, cur_cursor, true);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+        cur_cursor->update_y_scroll = true;
+    }
+    if (ImGui::MenuItem("delete", KeyChordToString(ImGuiKey_Backspace).c_str())) {
+        if (!cur_cursor->already_dragged) {
+            pat_row *cur_pattern_rows = song->pattern[cur_cursor->ch][song->order_table[cur_cursor->ch][cur_cursor->order]].rows;
+            switch (cur_cursor->selection) {
+                case note:
+                    cur_pattern_rows[cur_cursor->row].note = 
+                        NOTE_EMPTY;
+                    cur_pattern_rows[cur_cursor->row].instr = 0;
+                    register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+                    cur_cursor->latch = 0;
+                    break;
+
+                case instr:
+                    cur_pattern_rows[cur_cursor->row].instr = 0;
+                    register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+                    cur_cursor->latch = 0;
+                    break;
+
+                case eff_type:
+                    cur_pattern_rows[cur_cursor->row].eff_type = 0;
+                    register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+                    cur_cursor->latch = 0;
+                    break;
+
+                case eff_arg:
+                    cur_pattern_rows[cur_cursor->row].eff_arg = 0;
+                    register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+                    cur_cursor->latch = 0;
+                    break;
+
+                default: break;
+            }
+        } else {
+            // clear dragged selection if backspace is pressed (thx theduccinator for the advice!)
+            clear_pat_selection(song, cur_cursor);
+            register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+        }
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("note up", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_F2).c_str())) {
+        transpose_pat_notes(song, cur_cursor, 1);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    if (ImGui::MenuItem("note down", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_F1).c_str())) {
+        transpose_pat_notes(song, cur_cursor, -1);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    if (ImGui::MenuItem("octave up", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_F4).c_str())) {
+        transpose_pat_notes(song, cur_cursor, 12);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    if (ImGui::MenuItem("octave down", KeyChordToString(ImGuiMod_Ctrl | ImGuiKey_F3).c_str())) {
+        transpose_pat_notes(song, cur_cursor, -12);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("values up", KeyChordToString(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F2).c_str())) {
+        transpose_pat_values(song, cur_cursor, 1);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    if (ImGui::MenuItem("values down", KeyChordToString(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F1).c_str())) {
+        transpose_pat_values(song, cur_cursor, -1);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    if (ImGui::MenuItem("values up (+16)", KeyChordToString(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F4).c_str())) {
+        transpose_pat_values(song, cur_cursor, 16);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+    if (ImGui::MenuItem("values down (-16)", KeyChordToString(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F3).c_str())) {
+        transpose_pat_values(song, cur_cursor, -16);
+        register_undo(song, cur_cursor, undo_chunks, &cur_undo); // add to undo buffer
+    }
+}
+
 void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_chunks, bool *enable) {
     // init window and table
     ImGuiIO& io = ImGui::GetIO();
@@ -815,6 +959,14 @@ void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_ch
 
     // channel mute headers (click to toggle mute)
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers, char_size_xy.y);
+
+    bool button_header_hovered = false;
+    float cell_pad_y = ImGui::GetStyle().CellPadding.y;
+    float header_top = ImGui::GetCursorScreenPos().y - cell_pad_y;
+
+    static ImGuiID queue_click_ch = 0;
+    static double queue_click_tick = 0;
+
     ImGui::TableNextColumn();
     ImGui::TableNextColumn();
     for (int ch = 0; ch < SONG_CH_COUNT(song); ch++) {
@@ -829,14 +981,28 @@ void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_ch
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.67f, 0.67f, 0.67f, 1.0f});
         }
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-        if (ImGui::Button(label, ImVec2(-FLT_MIN, char_size_xy.y))) {
-            cur_cursor->is_muted[ch] = !muted;
-            set_channel_mute(ch, cur_cursor->is_muted[ch]);
+
+        ImGui::Button(label, ImVec2(-FLT_MIN, char_size_xy.y));
+
+        bool flip_mute = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            double tick_delay = ImGui::GetTime() - queue_click_tick;
+            if (queue_click_ch == ch && tick_delay > 0.0f && tick_delay < 0.3f) {
+                flip_mute = true;
+                queue_click_tick -= 0.3f - tick_delay;
+            } else {
+                queue_click_ch = ch;
+                queue_click_tick = ImGui::GetTime();
+                cur_cursor->is_muted[ch] = !muted;
+                set_channel_mute(ch, cur_cursor->is_muted[ch]);
+            }
         }
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+    
+        if (flip_mute) {
             bool any_muted = false;
             for (int i = 0; i < SONG_CH_COUNT(song); i++) {
-                if (cur_cursor->is_muted[i]) {
+                if (cur_cursor->is_muted[i] && i != ch) {
                     any_muted = true;
                     break;
                 }
@@ -858,6 +1024,7 @@ void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_ch
                 }
             }
         }
+
         ImGui::PopStyleVar();
         if (muted) {
             ImGui::PopStyleColor(3);
@@ -865,7 +1032,14 @@ void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_ch
         ImGui::PopID();
         ImGui::TableNextColumn();
     }
+
     ImGui::TableNextRow();
+    float header_bottom = ImGui::GetCursorScreenPos().y - cell_pad_y;
+
+    const float mouse_y = ImGui::GetMousePos().y;
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && mouse_y >= header_top && mouse_y < header_bottom) {
+        button_header_hovered = true;
+    }
 
     // get the amount of dummy rows
     int dummy_row_cnt = (int)(ImGui::GetWindowSize().y/(2.0*char_size_xy.y));
@@ -978,7 +1152,13 @@ void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_ch
         }
     }
 
-    if (ImGui::IsWindowFocused()) do_pat_keyboard(song, cur_cursor, undo_chunks);
+    if (ImGui::IsWindowFocused()) {
+        do_pat_keyboard(song, cur_cursor, undo_chunks);
+        if (cur_cursor->update_y_scroll) {
+            ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);
+            cur_cursor->update_y_scroll = false;
+        }
+    }
 
     for (int dummy_row = 0; dummy_row < dummy_row_cnt; dummy_row++) {
         ImGui::TableNextColumn();
@@ -1138,6 +1318,19 @@ void render_pat(song *song, cursor *cur_cursor, std::vector<undo_chunk> *undo_ch
                                  ImVec2(c.x+get_select_width(cur_cursor->selection)*char_size_xy.x,
                                         c.y+char_size_xy.y),
                                  IM_COL32(0x28,0x4c,0x7c,0xff));
+    }
+
+    ImGuiViewport* cur_viewport = ImGui::GetMainViewport();
+    float max_window_y = cur_viewport->WorkPos.y + cur_viewport->WorkSize.y - (char_size_xy.y * 14.25f / 2.0f);
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetMousePos().x, std::min(ImGui::GetMousePos().y, max_window_y)), ImGuiCond_Appearing, ImVec2(0.0f, 0.5f));
+
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !button_header_hovered) {
+        ImGui::OpenPopup("pattern_shortcuts");
+    }
+
+    if (ImGui::BeginPopupContextWindow("pattern_shortcuts", ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
+        pat_shortcut_menu(song, cur_cursor, undo_chunks);
+        ImGui::EndPopup();
     }
 
     ImGui::End();

@@ -399,6 +399,11 @@ void ShowExampleAppDockSpace(bool* p_open) {
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("edit")) {
+            pat_shortcut_menu(&c_song,&cur_cursor,&undo_total);
+            ImGui::EndMenu();
+        }
+
         ImGui::MenuItem("settings", NULL, (bool *)&visible_windows.settings);
 
         if (ImGui::BeginMenu("windows")) {
@@ -565,6 +570,7 @@ int main(int argc, char *argv[]) {
     visible_windows.effects_list = true;
     visible_windows.use_flats = false;
     for (int i = 0; i < TRANSPOSE_ACTION_COUNT; i++) transpose_binds[i] = transpose_binds_default[i];
+    visible_windows.wrap_to_next_pat = true;
 
     // Setup SDL
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0)
@@ -680,6 +686,7 @@ int main(int argc, char *argv[]) {
     cur_cursor.alert_str = "";
     cur_cursor.dragging = false;
     cur_cursor.already_dragged = false;
+    cur_cursor.update_y_scroll = false;
     for (int ch = 0; ch < MAX_SID_CHANNELS; ch++) {
         cur_cursor.is_muted[ch] = false;
     }
@@ -750,6 +757,8 @@ int main(int argc, char *argv[]) {
         done = true;
     }
 
+    bool do_reset_layout = false;
+
 #ifdef __EMSCRIPTEN__
     // For an Emscripten build we are disabling file-system access, so let's not attempt to do a fopen() of the imgui.ini file.
     // You may manually call LoadIniSettingsFromMemory() to load settings from your own storage.
@@ -780,6 +789,11 @@ int main(int argc, char *argv[]) {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+
+        if (do_reset_layout) {
+            reset_layout();
+            do_reset_layout = false;
+        }
 
         if (!io.WantTextInput && !(cur_cursor.new_file_popup || cur_cursor.new_file_init)) {
             if (ImGui::IsKeyPressed(ImGuiKey_Enter)) {
@@ -882,6 +896,7 @@ int main(int argc, char *argv[]) {
                     cur_cursor.loop = false;
                     cur_cursor.do_record = false; // jam
                     cur_cursor.do_follow = true; // enable follow-play
+                    cur_cursor.update_y_scroll = false;
 
                     cur_cursor.latch = 0;
                     c_song.chip_mode = cur_cursor.chip_mode;
@@ -923,10 +938,16 @@ int main(int argc, char *argv[]) {
             ImGui::Separator();
             render_transpose_bind_settings();
             ImGui::Separator();
+            ImGui::Checkbox("Wrap cursor to next pattern", &visible_windows.wrap_to_next_pat);
+            ImGui::Separator();
             ImGui::MenuItem("Padding", NULL, &opt_padding);
             ImGui::Separator();
             if (ImGui::MenuItem("Save Settings Manually")) save_settings();
             if (ImGui::MenuItem("Load Settings Manually")) load_settings();
+            ImGui::Separator();
+            if (ImGui::Button("Reset Layout")) {
+                do_reset_layout = true;
+            }
             ImGui::Separator();
             ImGui::End();
         }
