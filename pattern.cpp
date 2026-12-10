@@ -531,6 +531,9 @@ void do_pat_keyboard(song *song, cursor *cur_cursor, std::vector<undo_chunk> *un
         cur_cursor->latch = 0;
         cur_cursor->already_dragged = false;
         cur_cursor->dragging = false;
+        if ((cur_cursor->row+1) >= song->row_length && visible_windows.wrap_to_next_pat) {
+            cur_cursor->order = (cur_cursor->order+1)%song->order_len;
+        }
         cur_cursor->row = (cur_cursor->row+1)%song->row_length;
         ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);
     }
@@ -541,7 +544,15 @@ void do_pat_keyboard(song *song, cursor *cur_cursor, std::vector<undo_chunk> *un
         cur_cursor->already_dragged = false;
         cur_cursor->dragging = false;
         cur_cursor->row--;
-        if (cur_cursor->row < 0) cur_cursor->row = song->row_length-1;
+        if (cur_cursor->row < 0) {
+            cur_cursor->row = song->row_length-1;
+            if (visible_windows.wrap_to_next_pat) {
+                cur_cursor->order--;
+                if (cur_cursor->order < 0) {
+                    cur_cursor->order = song->order_len;
+                }
+            }
+        }
         ImGui::SetScrollY(cur_cursor->row*char_size_xy.y);
     }
 

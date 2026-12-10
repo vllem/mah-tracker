@@ -455,6 +455,7 @@ int main(int argc, char *argv[]) {
     visible_windows.decimal_rows = true;
     visible_windows.effects_list = true;
     visible_windows.use_flats = false;
+    visible_windows.wrap_to_next_pat = true;
 
     // Setup SDL
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0)
@@ -819,6 +820,8 @@ int main(int argc, char *argv[]) {
                 visible_windows.use_flats = true;
             }
             ImGui::Unindent();
+            ImGui::Separator();
+            ImGui::Checkbox("Wrap cursor to next pattern", &visible_windows.wrap_to_next_pat);
             ImGui::Separator();
             ImGui::MenuItem("Padding", NULL, &opt_padding);
             ImGui::Separator();

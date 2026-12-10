@@ -190,6 +190,7 @@ struct window_bool {
     bool decimal_rows;
     bool effects_list;
     bool use_flats;
+    bool wrap_to_next_pat;
 };
 
 extern window_bool visible_windows;
